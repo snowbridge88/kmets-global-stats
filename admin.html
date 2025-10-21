@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>K-METS 全国統計（管理者）</title>
+    <style>
+        :root{
+          --bg:#0d172b; --fg:#e6f0ff; --card:#121f38; --border:#23314f; --accent:#2f7bff;
+          --muted:#0f1930; --grid:#263a63; --label:#cfe2ff;
+        }
+        *{ box-sizing:border-box }
+        body{
+          background:var(--bg); color:var(--fg);
+          font-family:"Segoe UI","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+          margin:0;
+        }
+
+        /* ヘッダ */
+        header{
+          display:flex; gap:8px; flex-wrap:wrap; align-items:center;
+          padding:12px 16px; background:#111c30; border-bottom:1px solid var(--border);
+          position:sticky; top:0; z-index:5;
+        }
+        header strong{ white-space:nowrap }
+        input,select,button{
+          font-size:14px; border-radius:8px; padding:6px 10px;
+          border:1px solid var(--border); background:var(--card); color:var(--fg);
+        }
+        input[style*="flex:1"]{ min-width:260px }
+        button{
+          background:var(--accent); color:#fff; border:0; cursor:pointer;
+          padding:6px 14px; border-radius:8px; font-weight:700;
+        }
+        button:hover{ opacity:.92 }
+
+        /* 全国/地域 切替UI */
+        .scope-wrap{ display:flex; gap:8px; align-items:center }
+        .seg{
+          display:inline-flex; padding:2px; border:1px solid var(--border);
+          border-radius:999px; background:rgba(255,255,255,.05)
+        }
+        .seg button{
+          background:transparent; border:0; color:var(--fg);
+          padding:6px 14px; border-radius:999px; cursor:pointer; font-weight:700;
+        }
+        .seg button.active{
+          background:linear-gradient(180deg,#2f7bff,#6aa8ff);
+          color:#fff; box-shadow:0 2px 8px rgba(0,0,0,.25);
+        }
+        .region-select{ min-width:150px }
+        .region-select:disabled{ opacity:.55; cursor:not-allowed }
+
+        /* レイアウト */
+        main.wrap{ padding:20px; display:flex; flex-direction:column; gap:22px }
+        .kpis{ display:flex; gap:16px; flex-wrap:wrap }
+        .kpi{
+          background:var(--card); border:1px solid var(--border); border-radius:12px;
+          padding:12px 16px; min-width:200px; flex:1; box-shadow:0 2px 10px rgba(0,0,0,.18)
+        }
+        .kpi .v{ font-size:1.9rem; font-weight:800; margin-top:2px }
+
+        .card{
+          background:var(--card); border:1px solid var(--border); border-radius:12px;
+          padding:16px 18px; box-shadow:0 2px 10px rgba(0,0,0,.18);
+        }
+        .card h3{ margin:0 0 12px; font-size:1rem }
+
+        /* チャート */
+        .chart{
+          position:relative; height:220px; overflow:hidden;
+          background:var(--muted); border-radius:10px; padding:10px 10px 28px;
+        }
+        .chart.small{ height:180px }
+        .grid{
+          position:absolute; inset:10px 10px 28px; pointer-events:none;
+          background:
+            linear-gradient(#0000 95%, color-mix(in srgb, var(--grid) 60%, transparent) 96%) 0 0/100% 20%,
+            linear-gradient(to right, #0000 95%, color-mix(in srgb, var(--grid) 60%, transparent) 96%) 0 0/10% 100%;
+          border-radius:8px;
+        }
+        /* ← ここを grid にしてラベルとバーを同じ列に */
+.bars{
+  position:absolute; inset:10px 10px 28px;
+  display:grid;
+  align-items:end;          /* 下端合わせ */
+  justify-items:center;     /* ← 各セルの中央に配置 */
+  gap:8px;
+}
+
+        .axis{
+          position:absolute; left:10px; right:10px; bottom:4px;
+          display:grid; gap:8px; color:#9bb4d8; font-size:12px; text-align:center;
+        }
+
+.bar{
+  position:relative;
+  /* flex:1 は不要（Gridでは無効）。幅をセル中央に収める */
+  width:clamp(10px, 72%, 48px); /* セル幅の72%を基準に最小/最大を制限 */
+  background:linear-gradient(180deg,#5b9bff,#2f7bff);
+  border-radius:4px 4px 0 0;
+  transition:height .35s ease;
+}
+
+        .bar .label{
+          position:absolute; left:50%; transform:translateX(-50%);
+          bottom:100%; margin-bottom:6px; font-size:12px; font-weight:700;
+          color:var(--label); text-shadow:0 0 2px #000a; white-space:nowrap; pointer-events:none;
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <strong>全国統計（管理者）</strong>
+    <input id="baseUrl" value="https://kmets-global-stats.netlify.app" placeholder="https://kmets-global-stats.netlify.app" style="flex:1" />
+    <input id="token" placeholder="APIトークン (x-api-key / Bearer)" />
+    <input id="from" type="date" /><input id="to" type="date" />
+
+    <div class="scope-wrap">
+        <div class="seg" id="scopeSeg" role="tablist" aria-label="集計範囲">
+            <button type="button" role="tab" data-scope="all" class="active" aria-selected="true">全国</button>
+            <button type="button" role="tab" data-scope="region" aria-selected="false">地域</button>
+        </div>
+        <select id="regionSelect" class="region-select" disabled aria-label="都道府県を選択"></select>
+    </div>
+
+    <button id="load">読み込み</button>
+    <button id="refreshAgg">集計を更新</button>
+</header>
+
+<main class="wrap">
+    <!-- KPIs -->
+    <section class="kpis">
+        <div class="kpi"><div>総訓練回数</div><div class="v" id="kTrain">0</div></div>
+        <div class="kpi"><div>総使用時間（分）</div><div class="v" id="kMin">0</div></div>
+        <div class="kpi"><div>最頻カテゴリ</div><div class="v" id="kTop">—</div></div>
+    </section>
+
+    <!-- 日別 / カテゴリ別 -->
+    <section class="card">
+        <h3>日別 訓練回数</h3>
+        <div class="chart">
+            <div class="grid"></div>
+            <div class="bars" id="barsDay"></div>
+            <div class="axis" id="axisDay"></div>
+        </div>
+    </section>
+
+    <section class="card">
+        <h3>カテゴリ別 合計回数</h3>
+        <div class="chart small">
+            <div class="grid"></div>
+            <div class="bars" id="barsCat"></div>
+            <div class="axis" id="axisCat"></div>
+        </div>
+    </section>
+
+    <!-- （全国のみ）地域トップ10 -->
+    <section class="card" id="cardRegion" style="display:none;">
+        <h3>地域別 合計回数（上位10）</h3>
+        <div class="chart">
+            <div class="grid"></div>
+            <div class="bars" id="barsRegion"></div>
+            <div class="axis" id="axisRegion"></div>
+        </div>
+    </section>
+
+    <!-- 月別 回数/時間 -->
+    <section class="card">
+        <h3>月別 集計（1〜12月 / 回数）</h3>
+        <div class="chart small">
+            <div class="grid"></div>
+            <div class="bars" id="barsMonthCnt"></div>
+            <div class="axis" id="axisMonthCnt"></div>
+        </div>
+    </section>
+
+    <section class="card">
+        <h3>月別 集計（1〜12月 / 時間・分）</h3>
+        <div class="chart small">
+            <div class="grid"></div>
+            <div class="bars" id="barsMonthMin"></div>
+            <div class="axis" id="axisMonthMin"></div>
+        </div>
+    </section>
+
+    <!-- 曜日別 回数/時間 -->
+    <section class="card">
+        <h3>曜日別 集計（日〜土 / 回数）</h3>
+        <div class="chart small">
+            <div class="grid"></div>
+            <div class="bars" id="barsWeekCnt"></div>
+            <div class="axis" id="axisWeekCnt"></div>
+        </div>
+    </section>
+
+    <section class="card">
+        <h3>曜日別 集計（日〜土 / 時間・分）</h3>
+        <div class="chart small">
+            <div class="grid"></div>
+            <div class="bars" id="barsWeekMin"></div>
+            <div class="axis" id="axisWeekMin"></div>
+        </div>
+    </section>
+</main>
+
+<script>
+    /* ===== 都道府県リスト ===== */
+    const JP_PREFS = [
+      ["JP-01","北海道"],["JP-02","青森"],["JP-03","岩手"],["JP-04","宮城"],["JP-05","秋田"],
+      ["JP-06","山形"],["JP-07","福島"],["JP-08","茨城"],["JP-09","栃木"],["JP-10","群馬"],
+      ["JP-11","埼玉"],["JP-12","千葉"],["JP-13","東京"],["JP-14","神奈川"],["JP-15","新潟"],
+      ["JP-16","富山"],["JP-17","石川"],["JP-18","福井"],["JP-19","山梨"],["JP-20","長野"],
+      ["JP-21","岐阜"],["JP-22","静岡"],["JP-23","愛知"],["JP-24","三重"],["JP-25","滋賀"],
+      ["JP-26","京都"],["JP-27","大阪"],["JP-28","兵庫"],["JP-29","奈良"],["JP-30","和歌山"],
+      ["JP-31","鳥取"],["JP-32","島根"],["JP-33","岡山"],["JP-34","広島"],["JP-35","山口"],
+      ["JP-36","徳島"],["JP-37","香川"],["JP-38","愛媛"],["JP-39","高知"],["JP-40","福岡"],
+      ["JP-41","佐賀"],["JP-42","長崎"],["JP-43","熊本"],["JP-44","大分"],["JP-45","宮崎"],
+      ["JP-46","鹿児島"],["JP-47","沖縄"],
+    ];
+
+    const seg = document.getElementById('scopeSeg');
+    const sel = document.getElementById('regionSelect');
+    const loadBtn = document.getElementById('load');
+
+    let currentScope = localStorage.getItem('admin.scope') || 'all';
+    let currentRegion = localStorage.getItem('admin.region') || 'JP-40';
+
+    sel.innerHTML = JP_PREFS.map(([code,name]) =>
+      `<option value="${code}">${name}（${code.slice(3)}）</option>`).join('');
+    sel.value = currentRegion;
+
+    function applyScopeUI(){
+      seg.querySelectorAll('button').forEach(b=>{
+        const active = b.dataset.scope===currentScope;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', active);
+      });
+      sel.disabled = (currentScope==='all');
+    }
+    applyScopeUI();
+
+    seg.addEventListener('click', e=>{
+      const b = e.target.closest('button'); if(!b) return;
+      currentScope = b.dataset.scope;
+      localStorage.setItem('admin.scope', currentScope);
+      applyScopeUI();
+      fetchData();
+    });
+    sel.addEventListener('change', ()=>{
+      currentRegion = sel.value;
+      localStorage.setItem('admin.region', currentRegion);
+      if(currentScope==='region') fetchData();
+    });
+    loadBtn.addEventListener('click', fetchData);
+
+    /* ===== 初期日付（直近30日） ===== */
+    (()=> {
+      const to = new Date();
+      const from = new Date(Date.now() - 29*86400000);
+      const pad = n => String(n).padStart(2,'0');
+      const fmt = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+      document.getElementById('to').value = fmt(to);
+      document.getElementById('from').value = fmt(from);
+    })();
+
+    /* ===== 取得 ===== */
+    async function fetchData(){
+      const base = document.getElementById('baseUrl').value.trim();
+      const key  = document.getElementById('token').value.trim();
+      const from = document.getElementById('from').value;
+      const to   = document.getElementById('to').value;
+      const region = (currentScope==='region') ? currentRegion : '';
+
+      const url = new URL('/.netlify/functions/summary', base);
+      if(from) url.searchParams.set('from', from);
+      if(to)   url.searchParams.set('to',   to);
+      if(region) url.searchParams.set('region', region);
+
+      const headers = key
+        ? (key.startsWith('kmets_') ? {'x-api-key': key} : {'authorization': `Bearer ${key}`})
+        : {};
+
+      // 取得は常に最新を取りにいく
+      const res  = await fetch(url, { headers, cache:'no-store' });
+      const data = await res.json();
+      if (data.error){ alert('エラー: ' + data.error); return; }
+
+      renderAll(data);
+    }
+
+    /* ===== グリッド列数をバー/軸で共有 ===== */
+    function setCols(elBars, elAxis, n){
+      const tpl = `repeat(${n}, minmax(0, 1fr))`;
+      elBars.style.gridTemplateColumns = tpl;
+      elAxis.style.gridTemplateColumns = tpl;
+    }
+
+    /* ===== バー描画（オブジェクト） ===== */
+    function drawBarsObj(barId, axisId, obj, valuePicker, tickFmt){
+      const bars = document.getElementById(barId);
+      const axis = document.getElementById(axisId);
+      const keys = Object.keys(obj);
+      const vals = keys.map(k => valuePicker ? Number(valuePicker(obj[k])||0) : Number(obj[k]||0));
+      const max  = Math.max(1, ...vals);
+
+      setCols(bars, axis, keys.length);
+
+      bars.innerHTML = keys.map((k,i)=>{
+        const v = vals[i];
+        const h = (v/max*100).toFixed(2);
+        // 0 のときはラベルを出さない
+        const label = (v > 0) ? `<span class="label">${v}</span>` : '';
+        return `<div class="bar" style="height:${h}%">${label}</div>`;
+      }).join('');
+
+      axis.innerHTML = keys.map(k => `<div>${tickFmt ? tickFmt(k) : k}</div>`).join('');
+    }
+
+    /* ===== バー描画（配列） ===== */
+    function drawBarsArr(barId, axisId, labels, values){
+      const bars = document.getElementById(barId);
+      const axis = document.getElementById(axisId);
+      const nums = values.map(v=>Number(v)||0);
+      const max  = Math.max(1, ...nums);
+
+      setCols(bars, axis, labels.length);
+
+      bars.innerHTML = labels.map((_,i)=>{
+        const v = nums[i];
+        const h = (v/max*100).toFixed(2);
+        const label = (v > 0) ? `<span class="label">${v}</span>` : '';
+        return `<div class="bar" style="height:${h}%">${label}</div>`;
+      }).join('');
+
+      axis.innerHTML = labels.map(l=>`<div>${l}</div>`).join('');
+    }
+
+    /* ===== 月/曜日 集計 ===== */
+    function aggregateMonthWeek(byDay){
+      const monthCnt = Array(12).fill(0), monthMin = Array(12).fill(0);
+      const weekCnt  = Array(7).fill(0),  weekMin  = Array(7).fill(0);
+
+      for (const [day,rec] of Object.entries(byDay||{})){
+        const [y,m,d] = day.split('-').map(n=>+n);
+        const dt = new Date(Date.UTC(y, m-1, d));
+        const mi = dt.getUTCMonth();  // 0..11
+        const wi = dt.getUTCDay();    // 0..6
+
+        const c = Number(rec.trainings||0);
+        const t = Number(rec.minutes||0);
+        monthCnt[mi] += c; monthMin[mi] += t;
+        weekCnt[wi]  += c; weekMin[wi]  += t;
+      }
+      return { monthCnt, monthMin, weekCnt, weekMin };
+    }
+
+    function pickTopCategory(byCat){
+      const ent = Object.entries(byCat||{}).sort((a,b)=>b[1]-a[1]);
+      return ent[0]?.[0] || '—';
+    }
+
+    function renderRegionBars(byRegion){
+      const entries = Object.entries(byRegion||{})
+        .filter(([code,v])=>code && Number(v)>0)
+        .sort((a,b)=>b[1]-a[1])
+        .slice(0,10);
+
+      const labels = entries.map(([code])=>{
+        const hit = JP_PREFS.find(([c])=>c===code);
+        return hit ? `${hit[1]}（${code.slice(3)}）` : code;
+      });
+      const values = entries.map(([,v])=>Number(v)||0);
+
+      drawBarsArr('barsRegion','axisRegion', labels, values);
+    }
+
+    /* ===== まとめて描画 ===== */
+    function renderAll(d){
+      // KPI
+      document.getElementById('kTrain').textContent = d.total?.trainings ?? 0;
+      document.getElementById('kMin').textContent   = d.total?.minutes   ?? 0;
+      document.getElementById('kTop').textContent   = pickTopCategory(d.byCat);
+
+      // 日別（回数）— ラベルは MM-DD
+      drawBarsObj('barsDay','axisDay', d.byDay||{}, v=>v.trainings||0, k=>k.slice(5));
+
+      // カテゴリ合計（回数）
+      drawBarsObj('barsCat','axisCat', d.byCat||{}, v=>v);
+
+      // 全国のみ：地域トップ10（クライアントのスコープで判定）
+      const cardRegion = document.getElementById('cardRegion');
+      if (currentScope === 'all'){
+        cardRegion.style.display = '';
+        renderRegionBars(d.byRegion || {});
+      } else {
+        cardRegion.style.display = 'none';
+      }
+
+      // 月/曜日 集計（byDay → 月/曜日）
+      const { monthCnt, monthMin, weekCnt, weekMin } = aggregateMonthWeek(d.byDay||{});
+      const monthLabels = Array.from({length:12},(_,i)=>`${i+1}月`);
+      const weekLabels  = ['日','月','火','水','木','金','土'];
+
+      drawBarsArr('barsMonthCnt','axisMonthCnt', monthLabels, monthCnt);
+      drawBarsArr('barsMonthMin','axisMonthMin', monthLabels, monthMin);
+
+      drawBarsArr('barsWeekCnt','axisWeekCnt', weekLabels, weekCnt);
+      drawBarsArr('barsWeekMin','axisWeekMin', weekLabels, weekMin);
+    }
+    
+    // ===== 管理者用：サーバ再集計トリガー（recount） =====
+    async function triggerRecount() {
+      const base = document.getElementById('baseUrl').value.trim();
+      const key  = document.getElementById('token').value.trim();
+      const btn  = document.getElementById('refreshAgg');
+      if (!base) { alert('ベースURLを指定してください'); return; }
+    
+      const headers = key
+        ? (key.startsWith('kmets_') ? {'x-api-key': key} : {'authorization': `Bearer ${key}`})
+        : {};
+    
+      try {
+        btn.disabled = true;
+        btn.textContent = '更新中…';
+    
+        const url = new URL('/.netlify/functions/recount', base);
+        const res = await fetch(url, { method:'POST', headers, cache:'no-store' });
+        const data = await res.json().catch(()=> ({}));
+        if (!res.ok) throw new Error(data?.error || res.statusText || 'unknown error');
+    
+        // 再集計が済んだら最新サマリを読み直し
+        await fetchData();
+        alert('集計を更新しました。');
+      } catch (e) {
+        console.error('[recount] failed:', e);
+        alert('集計更新に失敗しました：' + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '集計を更新';
+      }
+    }
+    // ボタンにイベント付与
+    document.getElementById('refreshAgg').addEventListener('click', triggerRecount);
+// ===== 管理者用：サーバ再集計トリガー（recount） =====
+async function triggerRecount() {
+  const base = document.getElementById('baseUrl').value.trim();
+  const key  = document.getElementById('token').value.trim();
+  const btn  = document.getElementById('refreshAgg');
+
+  // ヘッダ作成（読み込みと同じ規約：x-api-key か Bearer）
+  const headers = key
+    ? (key.startsWith('kmets_') ? {'x-api-key': key} : {'authorization': `Bearer ${key}`})
+    : {};
+
+  try {
+    btn.disabled = true;
+    btn.textContent = '更新中…';
+
+    // 再集計エンドポイントを叩く（POST）
+    const url = new URL('/.netlify/functions/recount', base);
+    const res = await fetch(url, { method:'POST', headers });
+    const data = await res.json().catch(()=> ({}));
+
+    if (!res.ok) {
+      throw new Error(data?.error || res.statusText || 'unknown error');
+    }
+
+    // 成功したら最新データを取り直し
+    await fetchData();
+
+    // 仕上げのトースト
+    alert('集計を更新しました。');
+  } catch (e) {
+    console.error('[recount] failed:', e);
+    alert('集計更新に失敗しました：' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '集計を更新';
+  }
+}
+
+// ボタンにイベント付与
+document.getElementById('refreshAgg').addEventListener('click', triggerRecount);
+// ====== APIキーの保存・復元 ======
+(function manageApiKey(){
+  const KEY_FIELD = document.getElementById('token');
+  const STORAGE_KEY = 'admin.apiToken';
+
+  // 起動時に復元
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) {
+    try {
+      // Base64復号
+      const decoded = atob(saved);
+      KEY_FIELD.value = decoded;
+    } catch(e){}
+  }
+
+  // 読み込み時に保存
+  document.getElementById('load').addEventListener('click', ()=>{
+    const val = KEY_FIELD.value.trim();
+    if (val) localStorage.setItem(STORAGE_KEY, btoa(val));  // Base64で簡易暗号化
+  });
+
+  // コンテキストメニューで削除（右クリック長押し対策）
+  KEY_FIELD.addEventListener('contextmenu', e=>{
+    e.preventDefault();
+    if (confirm('保存しているAPIキーを削除しますか？')) {
+      localStorage.removeItem(STORAGE_KEY);
+      alert('削除しました');
+    }
+  });
+})();
+
+    /* 初回ロード */
+    fetchData();
+</script>
+</body>
+</html>

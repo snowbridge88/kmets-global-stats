@@ -1,0 +1,19 @@
+{
+  "name": "kmets-global-stats",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "K-METS 全国統計（Netlify Functions + Blobs）",
+  "main": "functions/_util.js",
+  "scripts": {
+    "build": "echo 'No build step required'",
+    "start": "netlify dev"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^6.4.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
