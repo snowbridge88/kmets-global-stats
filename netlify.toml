@@ -34,3 +34,6 @@ from = "/admin"
 to   = "/admin.html"
 status = 301
 force  = true
+
+[build.environment]
+NODE_VERSION = "18"
